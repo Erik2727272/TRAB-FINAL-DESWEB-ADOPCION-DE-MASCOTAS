@@ -1,6 +1,6 @@
 ﻿@model LoginViewModel
 @{
-    string title = Model.Admin ? "Admin log in" : "Welcome back!";
+    string title = Model.Admin ? "Inicio de sesión de administrador" : "¡Bienvenido de nuevo!";
     ViewData["Title"] = title;
 }
 
@@ -8,39 +8,39 @@
     <div class="col-md-6 col-12 p-5 bg-white shadow-sm rounded-3">
         <div>
             <h1 class="adoptly-font-medium mb-1">@title</h1>
-            <p class="small text-muted">Log in to continue.</p>
+            <p class="small text-muted">Inicia sesión para continuar.</p>
         </div>
         <div class="d-flex flex-column gap-3">
-        <form class="d-flex flex-column gap-3" asp-action="Submit" novalidate>
-            <div class="form-floating">
-                <input asp-for="Email" type="email" class="form-control" placeholder="Enter your email...">
-                <label asp-for="Email"></label>
-                <span asp-validation-for="Email" class="small adoptly-text-danger d-block mt-1"></span>
-            </div>
-            <div class="form-floating">
-                <input asp-for="Password" class="form-control" placeholder="Enter your password...">
-                <label asp-for="Password"></label>
-                <span asp-validation-for="Password" class="small adoptly-text-danger d-block mt-1"></span>
-            </div>
-            @Html.ValidationMessage("Failure", new { @class = "small adoptly-text-danger d-block" })
-            @if (ViewBag.Verification is not null)
-            {
-                <span class="small adoptly-text-danger d-block">
-                    @Html.ValidationMessage("Verification")
-                    @Html.Raw(ViewBag.Verification).
-                </span>
-            }
-            <div class="form-group">
-                <input type="submit" value="Log in" class="gradient-btn p-2 rounded-3 w-100">
-            </div>
-            <input asp-for="Admin" value=@Model.Admin.ToString() hidden>
-        </form>
+            <form class="d-flex flex-column gap-3" asp-action="Submit" novalidate>
+                <div class="form-floating">
+                    <input asp-for="Email" type="email" class="form-control" placeholder="Ingresa tu correo electrónico...">
+                    <label asp-for="Email"></label>
+                    <span asp-validation-for="Email" class="small adoptly-text-danger d-block mt-1"></span>
+                </div>
+                <div class="form-floating">
+                    <input asp-for="Password" class="form-control" placeholder="Ingresa tu contraseña...">
+                    <label asp-for="Password"></label>
+                    <span asp-validation-for="Password" class="small adoptly-text-danger d-block mt-1"></span>
+                </div>
+                @Html.ValidationMessage("Failure", new { @class = "small adoptly-text-danger d-block" })
+                @if (ViewBag.Verification is not null)
+                {
+                    <span class="small adoptly-text-danger d-block">
+                        @Html.ValidationMessage("Verification")
+                        @Html.Raw(ViewBag.Verification).
+                    </span>
+                }
+                <div class="form-group">
+                    <input type="submit" value="Iniciar sesión" class="gradient-btn p-2 rounded-3 w-100">
+                </div>
+                <input asp-for="Admin" value=@Model.Admin.ToString() hidden>
+            </form>
 
-        <a class="small d-block adoptly-link" asp-controller="Email" asp-action="ResetPassword">Forgot password?</a>
-        @if (!Model.Admin)
-        {
-            <span class="small d-block text-muted">Don't have an account? <a asp-controller="SignUp" asp-action="Index" class="adoptly-link">Sign up</a>.</span>
-        }
+            <a class="small d-block adoptly-link" asp-controller="Email" asp-action="ResetPassword">¿Olvidaste tu contraseña?</a>
+            @if (!Model.Admin)
+            {
+                <span class="small d-block text-muted">¿No tienes una cuenta? <a asp-controller="SignUp" asp-action="Index" class="adoptly-link">Regístrate</a>.</span>
+            }
         </div>
     </div>
 </div>

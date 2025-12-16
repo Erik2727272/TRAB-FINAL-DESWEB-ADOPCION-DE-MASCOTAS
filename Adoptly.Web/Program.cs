@@ -1,157 +1,110 @@
+﻿using Adoptly.Web.Data;
+using Adoptly.Web.Managers;
 using Microsoft.EntityFrameworkCore;
 using Azure.Storage.Blobs;
-using System.Text.Json.Serialization;
-using Microsoft.Extensions.Options;
-using System.Net.Http.Headers;
-using System.Net.Mime;
-using Microsoft.Extensions.Azure;
-using Adoptly.Web.Data;
-using Adoptly.Web.Services;
-using Adoptly.Web.Managers;
-using Adoptly.Web.Filters;
-using Adoptly.Web.BackgroundServices;
-using Adoptly.Web.Models;
 
-WebApplicationBuilder builder = WebApplication.CreateBuilder(args);
+var builder = WebApplication.CreateBuilder(args);
 
-// Add database.
-// If you want to use the in-memory database,
-// uncomment it and comment out the SQL server. 
+// -----------------------------
+// Registrar servicios
+// -----------------------------
 
+// DbContext
 builder.Services.AddDbContext<DataContext>(options =>
+    options.UseSqlServer(builder.Configuration.GetConnectionString("DataContext"))
+);
+
+// BlobServiceClient
+builder.Services.AddSingleton(provider =>
 {
-    // options.UseInMemoryDatabase(databaseName: "DataContext");
-    options.UseSqlServer(builder.Configuration.GetConnectionString("DataContext"));
-    options.UseLazyLoadingProxies();
+    var configuration = provider.GetRequiredService<IConfiguration>();
+    var blobConnectionString = configuration.GetConnectionString("BlobStorage");
+
+    if (string.IsNullOrEmpty(blobConnectionString))
+        throw new InvalidOperationException("La cadena de conexión 'BlobStorage' no está configurada en appsettings.json");
+
+    return new BlobServiceClient(blobConnectionString);
 });
 
-// Store session and make cookie essential.
+// BlobManager
+builder.Services.AddSingleton<BlobManager>();
 
+// Managers
+builder.Services.AddScoped<AdopterManager>();
+builder.Services.AddScoped<LoginManager>();
+builder.Services.AddScoped<ShelterManager>(); // si existe
+builder.Services.AddScoped<AdminManager>();   // si existe
+
+// Servicios MVC
+builder.Services.AddControllersWithViews();
+
+// Autenticación y autorización
+builder.Services.AddAuthentication();
+builder.Services.AddAuthorization();
+
+// Configuración de sesión
 builder.Services.AddDistributedMemoryCache();
 builder.Services.AddSession(options =>
 {
+    options.IdleTimeout = TimeSpan.FromMinutes(30);
+    options.Cookie.HttpOnly = true;
     options.Cookie.IsEssential = true;
 });
 
-// Add the HttpContextAccessor.
-
-builder.Services.AddHttpContextAccessor();
-
-// Add blob storage.
-
-builder.Services.AddSingleton(x => new BlobServiceClient(builder.Configuration.GetConnectionString("BlobStorage")));
-builder.Services.AddSingleton<BlobManager>();
-
-// Add SMTP configuration.
-
-builder.Services.Configure<SmtpConfig>(builder.Configuration.GetSection("SmtpConfig"));
-
-// Configure the default client.
-
-builder.Services.AddHttpClient(Options.DefaultName, client =>
-{
-    client.BaseAddress = new Uri(builder.Configuration.GetSection("BlobConfig").Get<BlobConfig>().Base);
-    client.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue(MediaTypeNames.Application.Json));
-    client.DefaultRequestHeaders.Add("x-api-key", builder.Configuration.GetSection("BlobConfig").Get<BlobConfig>().Key);
-});
-
-// Add Azure Cognitive Search client.
-
-builder.Services.AddAzureClients(client =>
-{
-    client.AddSearchClient(builder.Configuration.GetSection("SearchClient"));
-});
-
-// Add services.
-
-builder.Services.AddScoped<EmailService>();
-builder.Services.AddScoped<SmtpService>();
-builder.Services.AddScoped<MatchmakerService>();
-builder.Services.AddScoped<FileService>();
-
-// Add managers.
-
-builder.Services.AddScoped<LoginManager>();
-builder.Services.AddScoped<AdopterManager>();
-builder.Services.AddScoped<AdminManager>();
-builder.Services.AddScoped<ShelterManager>();
-builder.Services.AddScoped<PetManager>();
-builder.Services.AddScoped<QuizManager>();
-builder.Services.AddScoped<MatchManager>();
-builder.Services.AddScoped<ApplicationManager>();
-builder.Services.AddScoped<AddressManager>();
-
-builder.Services.AddControllersWithViews();
-
-builder.Services.AddHostedService<AccountManagementBackgroundService>();
-
-// Ignore JSON reference cycles during serialisation.
-
-builder.Services.AddControllersWithViews().AddJsonOptions(options =>
-    options.JsonSerializerOptions.ReferenceHandler = ReferenceHandler.IgnoreCycles);
-
-// Disable client-side validation.
-
-builder.Services.AddMvc().AddViewOptions(options => options.HtmlHelperOptions.ClientValidationEnabled = false);
-
-builder.Services.AddScoped<ApiKeyAuthFilter>();
-
-builder.Services.AddResponseCompression(options =>
-{
-    options.EnableForHttps = true;
-});
-
+// -----------------------------
+// Construir aplicación
+// -----------------------------
 var app = builder.Build();
 
-// Seed data.
+// -----------------------------
+// Inicializar SeedData
+// -----------------------------
+using (var scope = app.Services.CreateScope())
+{
+    var services = scope.ServiceProvider;
 
-// To seed test data to the database, uncomment the code below.
-// Within this code, comment out Initialise() or AddAdminOnly(), depending on your needs.
+    try
+    {
+        await SeedData.InitialiseAsync(services);
+    }
+    catch (Exception ex)
+    {
+        Console.WriteLine($"Error inicializando SeedData: {ex.Message}");
+        throw;
+    }
+}
 
-// using (var scope = app.Services.CreateScope())
-// {
-//    var services = scope.ServiceProvider;
-//    try
-//    {
-//        // This function will populate the database with many users and pets.
-
-//        SeedData.Initialise(services);
-
-//        // This function will populate the database with an admin user.
-
-//        SeedData.AddAdminOnly(services);
-//    }
-//    catch (Exception e)
-//    {
-//        var logger = services.GetRequiredService<ILogger<Program>>();
-//        logger.LogError(e, "An error occurred seeding the database.");
-//    }
-// }
-
-// Configure the HTTP request pipeline.
-
+// -----------------------------
+// Middlewares
+// -----------------------------
 if (!app.Environment.IsDevelopment())
 {
     app.UseExceptionHandler("/Home/Error");
     app.UseHsts();
 }
 
-// Configure 404 page.
-
-app.Use(async (context, next) =>
-{
-    await next();
-    if (context.Response.StatusCode == 404)
-    {
-        context.Request.Path = "/Error/PageNotFound";
-        await next();
-    }
-});
-
+app.UseHttpsRedirection();
 app.UseStaticFiles();
+
 app.UseRouting();
+
+app.UseSession(); // Muy importante: activar sesión antes de acceder a HttpContext.Session
+app.UseAuthentication();
 app.UseAuthorization();
-app.UseResponseCompression();
-app.UseSession();
-app.MapDefaultControllerRoute();
+
+// Rutas MVC
+app.MapControllerRoute(
+    name: "default",
+    pattern: "{controller=Home}/{action=Index}/{id?}"
+);
+
+// -----------------------------
+// Ejecutar aplicación
+// -----------------------------
 app.Run();
+
+
+
+
+
+

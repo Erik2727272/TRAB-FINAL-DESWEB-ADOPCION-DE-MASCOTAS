@@ -3,6 +3,9 @@ using Adoptly.Web.Models;
 using Adoptly.Web.Filters;
 using Adoptly.Web.Managers;
 using SimpleHashing.Net;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.Cookies;
+using System.Security.Claims;
 
 namespace Adoptly.Web.Controllers;
 
@@ -15,8 +18,12 @@ public class LoginController : Controller
 
     private static readonly ISimpleHash SimpleHash = new SimpleHash();
 
-    public LoginController(LoginManager loginManager, AdopterManager adopterManager,
-        AdminManager adminManager, ShelterManager shelterManager)
+    // 🔹 Constructor único
+    public LoginController(
+        LoginManager loginManager,
+        AdopterManager adopterManager,
+        AdminManager adminManager,
+        ShelterManager shelterManager)
     {
         _loginManager = loginManager;
         _shelterManager = shelterManager;
@@ -28,57 +35,77 @@ public class LoginController : Controller
     public IActionResult Index() => View(new LoginViewModel());
 
     [ReturnHomeIfLoggedIn]
-    public IActionResult Admin() => View(nameof(Index), new LoginViewModel() { Admin = true });
+    public IActionResult Admin() =>
+        View(nameof(Index), new LoginViewModel { Admin = true });
 
     [HttpPost]
     [ReturnHomeIfLoggedIn]
-    public IActionResult Submit(LoginViewModel viewModel)
-    {        
+    public async Task<IActionResult> Submit(LoginViewModel viewModel)
+    {
         if (!ModelState.IsValid)
             return View(nameof(Index), viewModel);
 
-        Login login = Login(viewModel.Email, viewModel.Password);
+        Login login = Authenticate(viewModel.Email, viewModel.Password);
 
-        // Check if login details exist.
-
-        if (login is null || login.User is Admin && !viewModel.Admin ||
-            viewModel.Admin && (login.User is Adopter || login.User is Shelter))
+        if (login is null ||
+            (login.User is Adoptly.Web.Models.Admin && !viewModel.Admin) ||
+            (viewModel.Admin && login.User is not Adoptly.Web.Models.Admin))
         {
-            ModelState.AddModelError("Failure", "Incorrect email or password, please try again.");
+            ModelState.AddModelError("Failure", "Incorrect email or password.");
             return View(nameof(Index), viewModel);
         }
 
-        // Check if login details are verified.
 
         if (!login.Verified)
         {
-            ViewBag.Verification =
-                $"<a class=\"adoptly-link\" href=\"/SignUp/ResendVerification?email={login.Email}\">Resend email</a>";
-            ModelState.AddModelError("Verification", $"Check your emails to verify your login.");
+            ModelState.AddModelError("Verification", "Please verify your email.");
             return View(nameof(Index), viewModel);
         }
 
-        // If login details exists and are verified, create session.
+        // 🔐 ROLE
+        string role =
+            login.User is Admin ? "Admin" :
+            login.User is Adopter ? "Adopter" : "Shelter";
 
-        string role = login.User is Admin ? "Admin" : login.User is Adopter ? "Adopter" : "Shelter";
+        // 🔐 CLAIMS
+        var claims = new List<Claim>
+        {
+            new Claim(ClaimTypes.Name, login.User.Username),
+            new Claim(ClaimTypes.Email, login.Email),
+            new Claim(ClaimTypes.Role, role)
+        };
 
+        var identity = new ClaimsIdentity(
+            claims, CookieAuthenticationDefaults.AuthenticationScheme);
+
+        var principal = new ClaimsPrincipal(identity);
+
+        // 🔐 SIGN IN
+        await HttpContext.SignInAsync(
+            CookieAuthenticationDefaults.AuthenticationScheme,
+            principal);
+
+        // SESSION
         HttpContext.Session.SetString("Username", login.User.Username);
         HttpContext.Session.SetString("Role", role);
-        
+
         return RedirectToAction("Index", role);
     }
 
-    public IActionResult Logout()
+    public async Task<IActionResult> Logout()
     {
+        await HttpContext.SignOutAsync(
+            CookieAuthenticationDefaults.AuthenticationScheme);
+
         HttpContext.Session.Clear();
         return RedirectToAction("Index", "Home");
     }
 
-    // Returns a Login object if the given email and username are in the system. 
-
-    private Login Login(string email, string password)
+    private Login Authenticate(string email, string password)
     {
         Login login = _loginManager.GetByEmail(email);
-        return login is null || !SimpleHash.Verify(password, login.PasswordHash) ? null : login;
+        return login != null && SimpleHash.Verify(password, login.PasswordHash)
+            ? login
+            : null;
     }
 }
